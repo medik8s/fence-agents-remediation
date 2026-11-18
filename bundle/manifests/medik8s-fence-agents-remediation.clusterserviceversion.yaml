@@ -527,7 +527,6 @@ spec:
     name: Medik8s
     url: https://github.com/medik8s
   version: 99.9.9
-  replaces: fence-agents-remediation.v5.8.0
   webhookdefinitions:
   - admissionReviewVersions:
     - v1
