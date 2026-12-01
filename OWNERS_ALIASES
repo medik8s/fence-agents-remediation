@@ -4,7 +4,6 @@ aliases:
   approvers:
       - razo7
       - mshitrit
-      - slintes
       - beekhof
       - clobrano
       - weshayutin
@@ -19,7 +18,6 @@ aliases:
   code-reviewers:
       - razo7
       - mshitrit
-      - slintes
       - beekhof
       - clobrano
       - weshayutin
@@ -30,3 +28,6 @@ aliases:
       - JonahSussman
       - pranavgaikwad
       - RanWurmbrand
+
+  emeritus_approvers:
+      - slintes
