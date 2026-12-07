@@ -158,18 +158,32 @@ func (r *FenceAgentsRemediationReconciler) reconcileSafety(ctx context.Context, 
 	if far.Status.OffProof.Snapshot != snapshot || far.Status.OffProof.ConfirmedAt.IsZero() {
 		return r.failSafety(ctx, far, fmt.Errorf("persisted Off proof does not match selected target"))
 	}
-	if _, err := r.checkSafetySnapshot(ctx, far, snapshot); err != nil {
-		return r.failSafety(ctx, far, err)
-	}
-	if err := redfish.VerifyOff(ctx, cfg, false, nil); err != nil {
-		return r.failSafety(ctx, far, err)
-	}
 	node, err = r.checkSafetySnapshot(ctx, far, snapshot)
 	if err != nil {
 		return r.failSafety(ctx, far, err)
 	}
-	if err := utils.UpdateBoundTaints(ctx, r.Client, node, snapshot.Binding, []corev1.Taint{utils.CreateOutOfServiceTaint()}, nil); err != nil {
-		return ctrl.Result{}, err
+	outOfService := utils.CreateOutOfServiceTaint()
+	// The release marker is persisted only after a fresh Off read and before the
+	// taint is added, so with the marker the taint needs no further BMC read; only
+	// the final status write is missing. A taint without the marker gets a fresh read.
+	if !releaseStarted(far) || !utils.TaintExists(node.Spec.Taints, &outOfService) {
+		if err := redfish.VerifyOff(ctx, cfg, false, nil); err != nil {
+			return r.failSafety(ctx, far, err)
+		}
+		node, err = r.checkSafetySnapshot(ctx, far, snapshot)
+		if err != nil {
+			return r.failSafety(ctx, far, err)
+		}
+		started := setSafetyConditions(far, safetyOffVerified, releaseStartedReason)
+		if err := r.Status().Update(ctx, far); err != nil {
+			return ctrl.Result{}, fmt.Errorf("persist release start: %w", err)
+		}
+		if started {
+			r.logSafetyPhase(far, releaseStartedReason)
+		}
+		if err := utils.UpdateBoundTaints(ctx, r.Client, node, snapshot.Binding, []corev1.Taint{outOfService}, nil); err != nil {
+			return ctrl.Result{}, err
+		}
 	}
 	setSafetyConditions(far, safetyReleased, "IdentityBoundRelease")
 	if err := r.Status().Update(ctx, far); err != nil {
@@ -201,6 +215,33 @@ func (r *FenceAgentsRemediationReconciler) checkSafetySnapshot(ctx context.Conte
 	return v1alpha1.ReadUniqueBoundNode(ctx, r.APIReader, expected.Binding)
 }
 
+const releaseStartedReason = "IdentityBoundReleaseStarted"
+
+func releaseStarted(far *v1alpha1.FenceAgentsRemediation) bool {
+	processing := meta.FindStatusCondition(far.Status.Conditions, commonconditions.ProcessingType)
+	return processing != nil && processing.Reason == releaseStartedReason
+}
+
+// releaseMayHaveReachedNode reports whether the out-of-service taint of a started
+// release may be on the bound Node. Refusing then would leave the taint without
+// the Off proof, so the release is retried instead. A Node that can be read and
+// carries no taint, or was replaced, lets the refusal proceed.
+func (r *FenceAgentsRemediationReconciler) releaseMayHaveReachedNode(ctx context.Context, far *v1alpha1.FenceAgentsRemediation) bool {
+	if !releaseStarted(far) {
+		return false
+	}
+	binding, err := v1alpha1.SelectedNodeBinding(far)
+	if err != nil {
+		return false
+	}
+	node := &corev1.Node{}
+	if err := r.APIReader.Get(ctx, client.ObjectKey{Name: binding.Name}, node); err != nil {
+		return !apierrors.IsNotFound(err)
+	}
+	outOfService := utils.CreateOutOfServiceTaint()
+	return string(node.UID) == binding.UID && utils.TaintExists(node.Spec.Taints, &outOfService)
+}
+
 func isReleased(far *v1alpha1.FenceAgentsRemediation) bool {
 	return far.Status.OffProof != nil && meta.IsStatusConditionTrue(far.Status.Conditions, commonconditions.SucceededType)
 }
@@ -208,7 +249,7 @@ func isReleased(far *v1alpha1.FenceAgentsRemediation) bool {
 // failSafety records a refusal. It never touches a released remediation:
 // clearing its Off proof would send the next reconcile back to the action branch.
 func (r *FenceAgentsRemediationReconciler) failSafety(ctx context.Context, far *v1alpha1.FenceAgentsRemediation, cause error) (ctrl.Result, error) {
-	if isReleased(far) {
+	if isReleased(far) || r.releaseMayHaveReachedNode(ctx, far) {
 		return ctrl.Result{}, cause
 	}
 	hadProof := far.Status.OffProof != nil

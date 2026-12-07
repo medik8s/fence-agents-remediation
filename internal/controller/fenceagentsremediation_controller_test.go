@@ -41,6 +41,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/tools/record"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -1157,7 +1158,7 @@ var _ = Describe("Safety remediation logs", func() {
 			Expect(entry).To(HaveKeyWithValue("nodeUID", "node-a"))
 			phases = append(phases, entry["phase"].(string))
 		}
-		Expect(phases).To(Equal([]string{"TargetBound", "ActionAttemptReserved", "RedfishOffVerified", "IdentityBoundRelease", "CleanedUp"}))
+		Expect(phases).To(Equal([]string{"TargetBound", "ActionAttemptReserved", "RedfishOffVerified", "IdentityBoundReleaseStarted", "IdentityBoundRelease", "CleanedUp"}))
 		joined := strings.Join(records, "\n")
 		for _, sensitive := range []string{"private-user", "private-password", server.URL, "BEGIN CERTIFICATE", "TrustDigest", "Credential"} {
 			Expect(joined).NotTo(ContainSubstring(sensitive))
@@ -1998,3 +1999,211 @@ var _ = Describe("Safety-mode controller", func() {
 		})
 	}
 })
+
+var _ = Describe("Safety-mode release after a failed write", func() {
+	DescribeTable("keeps the Off proof of a remediation whose release already reached the Node",
+		func(retries int, failStatus, failTaint, failNodeList bool) {
+			t := GinkgoT()
+			h := newSafetyHarness(t, retries, nil)
+			far, config, secret := safetyFixture(t)
+			var resets, reads atomic.Int32
+			var bmcDown atomic.Bool
+			server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				defer GinkgoRecover()
+				if r.Method == http.MethodPost {
+					resets.Add(1)
+					w.WriteHeader(http.StatusAccepted)
+					return
+				}
+				reads.Add(1)
+				if bmcDown.Load() {
+					w.WriteHeader(http.StatusServiceUnavailable)
+					return
+				}
+				power := "On"
+				if resets.Load() > 0 {
+					power = "Off"
+				}
+				_ = json.NewEncoder(w).Encode(map[string]any{"UUID": safetySystemUUID, "PowerState": power, "Actions": map[string]any{"#ComputerSystem.Reset": map[string]string{"target": "/redfish/v1/Systems/1/Actions/ComputerSystem.Reset"}}})
+			}))
+			defer server.Close()
+			parsed, err := url.Parse(server.URL)
+			Expect(err).NotTo(HaveOccurred())
+			host, port, err := net.SplitHostPort(parsed.Host)
+			Expect(err).NotTo(HaveOccurred())
+			far.Spec.RetryCount = retries
+			far.Spec.SharedParameters["--ip"] = host
+			far.Spec.SharedParameters["--ipport"] = port
+			config.CA = pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: server.Certificate().Raw})
+			current := h.getFAR(t)
+			current.Spec = far.Spec
+			current.Annotations = far.Annotations
+			Expect(h.client.Update(context.Background(), current)).To(Succeed())
+			secret.ResourceVersion = ""
+			Expect(h.client.Create(context.Background(), secret)).To(Succeed())
+
+			var statusFailed, taintFailed, listFail, listFailed atomic.Bool
+			h.client = interceptor.NewClient(h.client.(client.WithWatch), interceptor.Funcs{
+				List: func(ctx context.Context, c client.WithWatch, list client.ObjectList, opts ...client.ListOption) error {
+					if _, ok := list.(*corev1.NodeList); ok && listFail.Load() && listFailed.CompareAndSwap(false, true) {
+						return errors.New("injected transient Node list failure")
+					}
+					return c.List(ctx, list, opts...)
+				},
+				Update: func(ctx context.Context, c client.WithWatch, obj client.Object, opts ...client.UpdateOption) error {
+					if node, ok := obj.(*corev1.Node); ok && failTaint && hasOOS(node) && taintFailed.CompareAndSwap(false, true) {
+						bmcDown.Store(true)
+						return errors.New("injected Node update failure")
+					}
+					return c.Update(ctx, obj, opts...)
+				},
+				SubResourceUpdate: func(ctx context.Context, c client.Client, name string, obj client.Object, opts ...client.SubResourceUpdateOption) error {
+					node := &corev1.Node{}
+					if err := c.Get(ctx, client.ObjectKey{Name: "worker-a"}, node); err != nil {
+						return err
+					}
+					if failStatus && hasOOS(node) && statusFailed.CompareAndSwap(false, true) {
+						bmcDown.Store(true)
+						listFail.Store(failNodeList)
+						return errors.New("injected status update failure")
+					}
+					return c.SubResource(name).Update(ctx, obj, opts...)
+				},
+			})
+			h.reconciler.Client = h.client
+			h.reconciler.Safety = config
+			h.reconciler.APIReader = h.client
+
+			attemptsAtRelease := -1
+			downSince := -1
+			for i := range 12 {
+				_, _ = h.reconciler.Reconcile(context.Background(), ctrl.Request{NamespacedName: client.ObjectKeyFromObject(h.far)})
+				state := h.getFAR(t)
+				released := hasOOS(h.node(t))
+				if released && attemptsAtRelease < 0 {
+					attemptsAtRelease = state.Status.SafetyAttempts
+				}
+				Expect(released && state.Status.OffProof == nil).To(BeFalse(), "the out-of-service taint must not outlive the Off proof")
+				Expect(released && meta.IsStatusConditionFalse(state.Status.Conditions, commonConditions.SucceededType)).To(BeFalse(), "a remediation whose release reached the Node must not report Succeeded=False")
+				if !released && meta.IsStatusConditionTrue(state.Status.Conditions, commonConditions.SucceededType) {
+					Fail("Succeeded=True was recorded without the out-of-service taint on the Node")
+				}
+				if meta.IsStatusConditionTrue(state.Status.Conditions, commonConditions.SucceededType) {
+					break
+				}
+				if failTaint && taintFailed.Load() && downSince < 0 {
+					downSince = i
+				} else if downSince >= 0 && i > downSince {
+					bmcDown.Store(false)
+				}
+			}
+			state := h.getFAR(t)
+			Expect(failStatus && !statusFailed.Load() || failTaint && !taintFailed.Load() || failNodeList && !listFailed.Load()).To(BeFalse(), "the injected failure must have happened")
+			Expect(hasOOS(h.node(t))).To(BeTrue())
+			succeeded := meta.FindStatusCondition(state.Status.Conditions, commonConditions.SucceededType)
+			Expect(succeeded).NotTo(BeNil())
+			Expect(succeeded.Status).To(Equal(metav1.ConditionTrue))
+			Expect(succeeded.Reason).To(Equal("IdentityBoundRelease"))
+			Expect(state.Status.SafetyAttempts).To(Equal(attemptsAtRelease), "completing the release must not reserve another attempt")
+			Expect(resets.Load()).To(Equal(int32(1)))
+		},
+		Entry("status write fails after the taint, BMC unavailable, attempts left", 2, true, false, false),
+		Entry("status write fails after the taint, BMC unavailable, attempts used", 1, true, false, false),
+		Entry("status write fails after the taint, Node list fails once, attempts used", 1, true, false, true),
+		Entry("taint write fails, BMC unavailable for one read, attempts used", 1, false, true, false),
+	)
+})
+
+var _ = Describe("Safety-mode release with an out-of-service taint added by hand", func() {
+	It("still reads the BMC before recording the release", func() {
+		t := GinkgoT()
+		h := newSafetyHarness(t, 1, nil)
+		far, config, secret := safetyFixture(t)
+		var resets atomic.Int32
+		var poweredOn atomic.Bool
+		server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			defer GinkgoRecover()
+			if r.Method == http.MethodPost {
+				resets.Add(1)
+				w.WriteHeader(http.StatusAccepted)
+				return
+			}
+			power := "On"
+			if resets.Load() > 0 && !poweredOn.Load() {
+				power = "Off"
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"UUID": safetySystemUUID, "PowerState": power, "Actions": map[string]any{"#ComputerSystem.Reset": map[string]string{"target": "/redfish/v1/Systems/1/Actions/ComputerSystem.Reset"}}})
+		}))
+		defer server.Close()
+		parsed, err := url.Parse(server.URL)
+		Expect(err).NotTo(HaveOccurred())
+		host, port, err := net.SplitHostPort(parsed.Host)
+		Expect(err).NotTo(HaveOccurred())
+		far.Spec.SharedParameters["--ip"] = host
+		far.Spec.SharedParameters["--ipport"] = port
+		config.CA = pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: server.Certificate().Raw})
+		current := h.getFAR(t)
+		current.Spec = far.Spec
+		current.Annotations = far.Annotations
+		Expect(h.client.Update(context.Background(), current)).To(Succeed())
+		secret.ResourceVersion = ""
+		Expect(h.client.Create(context.Background(), secret)).To(Succeed())
+		node := h.node(t)
+		node.Spec.Taints = append(node.Spec.Taints, utils.CreateOutOfServiceTaint())
+		Expect(h.client.Update(context.Background(), node)).To(Succeed())
+		h.reconciler.Safety = config
+		h.reconciler.APIReader = h.client
+
+		for range 12 {
+			_, _ = h.reconciler.Reconcile(context.Background(), ctrl.Request{NamespacedName: client.ObjectKeyFromObject(h.far)})
+			state := h.getFAR(t)
+			if state.Status.OffProof != nil {
+				poweredOn.Store(true)
+			}
+			Expect(meta.IsStatusConditionTrue(state.Status.Conditions, commonConditions.SucceededType)).To(BeFalse(), "a taint added by hand must not stand in for the fresh Off read before release")
+		}
+		Expect(poweredOn.Load()).To(BeTrue(), "the scenario must reach a persisted Off proof")
+	})
+})
+
+var _ = Describe("Safety-mode refusal during a started release", func() {
+	DescribeTable("keeps the Off proof only while the bound Node may carry the release taint",
+		func(marker bool, node *corev1.Node, getErr error, wantKept bool) {
+			t := GinkgoT()
+			far, _, _ := safetyFixture(t)
+			if marker {
+				setSafetyConditions(far, safetyOffVerified, releaseStartedReason)
+			}
+			scheme := runtime.NewScheme()
+			Expect(corev1.AddToScheme(scheme)).To(Succeed())
+			builder := fake.NewClientBuilder().WithScheme(scheme)
+			if node != nil {
+				builder = builder.WithObjects(node)
+			}
+			var reader client.Reader = builder.Build()
+			if getErr != nil {
+				reader = interceptor.NewClient(reader.(client.WithWatch), interceptor.Funcs{
+					Get: func(context.Context, client.WithWatch, client.ObjectKey, client.Object, ...client.GetOption) error {
+						return getErr
+					},
+				})
+			}
+			r := &FenceAgentsRemediationReconciler{APIReader: reader}
+			Expect(r.releaseMayHaveReachedNode(context.Background(), far)).To(Equal(wantKept))
+		},
+		Entry("no release marker", false, boundNode("node-a", true), nil, false),
+		Entry("bound Node carries the taint", true, boundNode("node-a", true), nil, true),
+		Entry("bound Node without the taint", true, boundNode("node-a", false), nil, false),
+		Entry("replaced Node with the taint", true, boundNode("node-b", true), nil, false),
+		Entry("bound Node deleted", true, nil, nil, false),
+		Entry("bound Node unreadable", true, nil, errors.New("injected Node read failure"), true),
+	)
+})
+
+func boundNode(uid string, tainted bool) *corev1.Node {
+	node := &corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: "worker-a", UID: types.UID(uid)}}
+	if tainted {
+		node.Spec.Taints = []corev1.Taint{utils.CreateOutOfServiceTaint()}
+	}
+	return node
+}
