@@ -65,7 +65,7 @@ type permissionDocument struct {
 	} `json:"spec"`
 }
 
-var bundlePath = filepath.Join("..", "..", "bundle", "manifests", "fence-agents-remediation.clusterserviceversion.yaml")
+var bundlePath = filepath.Join("..", "..", "bundle", "manifests", "medik8s-fence-agents-remediation.clusterserviceversion.yaml")
 var rolePath = filepath.Join("..", "..", "config", "rbac", "role.yaml")
 var requiredNodeVerbs = []string{"get", "list", "update", "watch"}
 
