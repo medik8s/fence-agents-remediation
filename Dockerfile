@@ -1,8 +1,5 @@
-# PLATFORMS/PLATFORM (Makefile) → --platform (buildx) → BUILDPLATFORM / TARGETARCH (Docker ARGs)
-#   BUILDPLATFORM: host arch; pins builder stage so Go toolchain runs native, not under QEMU.
-#   TARGETARCH:    target arch; passed as GOARCH to build.sh — overrides go env GOARCH so the
-#                  binary targets the right arch even when the toolchain runs on a different host.
-FROM --platform=$BUILDPLATFORM quay.io/konveyor/builder:ubi9-latest AS builder
+# Build the manager binary
+FROM quay.io/konveyor/builder:ubi9-v1.26 AS builder
 ARG TARGETOS
 ARG TARGETARCH
 ARG OPERATOR_VERSION=""
