@@ -99,6 +99,9 @@ metadata:
     operators.operatorframework.io/project_layout: go.kubebuilder.io/v4
     repository: https://github.com/medik8s/fence-agents-remediation
     support: Medik8s
+  labels:
+    operatorframework.io/arch.amd64: supported
+    operatorframework.io/os.linux: supported
   name: fence-agents-remediation.v99.9.9
   namespace: placeholder
 spec:
