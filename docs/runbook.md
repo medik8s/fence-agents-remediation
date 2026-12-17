@@ -19,7 +19,7 @@ FAR CRs and referenced **Secrets** are **namespaced** (same namespace for the Se
 |-------|------|
 | **Metrics** | Default bind **`:8443`**, **secured** (TLS + Kubernetes bearer-token authn/authz via controller-runtime filters — same pattern as sibling medik8s operators); scrape via your **Service** / **ServiceMonitor** if enabled in the bundle. |
 | **Health / readiness** | Default **`:8081`** (`cmd/main.go`). |
-| **Webhooks** | TLS often uses certs under **`/apiserver.local.config/certificates`** when OLM injects them; **HTTP/2** for metrics/webhooks is **disabled by default** for hardening (`--enable-http2` to re-enable). On **OpenShift**, TLS settings for both servers follow the cluster's **`APIServer`** TLS profile, and the operator restarts if that profile changes—see **`../ARCHITECTURE.md`**. |
+| **Webhooks** | TLS often uses certs under **`/apiserver.local.config/certificates`** when OLM injects them; **HTTP/2** for metrics/webhooks is **disabled by default** for hardening (`--enable-http2` to re-enable). On OpenShift each replica watches the cluster TLS profile and adherence settings. New metrics and webhook connections use the effective policy without a process restart. |
 | **Leader election & replicas** | **`--leader-elect`** is a **flag**; the **shipped CSV** usually runs **two** operator replicas with leader election so **one** active reconciler holds the lease. If behaviour looks duplicated or “stuck between pods”, check the **Deployment** args. |
 
 ## Admission defaults (what operators notice)
