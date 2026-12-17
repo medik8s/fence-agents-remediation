@@ -5,7 +5,7 @@ metadata:
     alm-examples: '[]'
     capabilities: Basic Install
     categories: OpenShift Optional
-    containerImage: quay.io/medik8s/fence-agents-remediation-operator:v5.8.0
+    containerImage: quay.io/medik8s/fence-agents-remediation-operator:v5.8.1
     createdAt: ""
     description: Fence Agents Remediation Operator uses well-known agents to fence
       and remediate unhealthy nodes. The remediation includes rebooting the unhealthy
@@ -207,4 +207,4 @@ spec:
   provider:
     name: Medik8s
     url: https://github.com/medik8s
-  version: 5.8.0
+  version: 5.8.1
