@@ -14,7 +14,7 @@ This document explains **how the FAR operator runs**: startup, **`FenceAgentsRem
 
 The process starts a standard **controller-runtime** manager: a **secured metrics** server (default **`:8443`**, TLS + Kubernetes bearer-token authn/authz via controller-runtime's `metrics/filters`), **health/readiness** probes, and **admission webhooks** (TLS; OLM installs often inject certificates under **`/apiserver.local.config/certificates`** via `configureWebhookOpts`). **HTTP/2** for metrics/webhooks is disabled by default (forces **HTTP/1.1**, CVE hardening); **`--enable-http2`** re-enables it.
 
-On **OpenShift**, the operator fetches the cluster's **`APIServer`** TLS profile at startup (`openshifttls.FetchAPIServerTLSProfile`) and applies its cipher/version settings to **both** the metrics and webhook servers; off OpenShift (profile lookup returns NotFound/NoMatch) it falls back to default Go TLS settings. A **`SecurityProfileWatcher`** runnable then watches for profile changes at runtime and **restarts the process** (cancels the manager context) if the profile changes.
+On OpenShift each replica watches the cluster TLS profile and adherence settings. New metrics and webhook connections use the effective policy without a process restart.
 
 At startup the operator also asks the API server for its **Kubernetes version** via **`validation.NewOutOfServiceTaintValidator`** (`pkg/validation`). If the version is **below 1.26**, **`IsOutOfServiceTaintSupported()`** is **false**, which is pushed into the **`api/v1alpha1`** package via **`SetOutOfServiceTaintSupported`**; **admission** rejects the **`OutOfServiceTaint`** strategy while that flag is false.
 
