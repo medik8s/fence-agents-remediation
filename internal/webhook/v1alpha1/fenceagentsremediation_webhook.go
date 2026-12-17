@@ -19,6 +19,8 @@ package v1alpha1
 import (
 	"context"
 
+	"github.com/medik8s/common/pkg/boundary"
+
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	logf "sigs.k8s.io/controller-runtime/pkg/log"
@@ -32,10 +34,11 @@ var (
 	webhookFARLog = logf.Log.WithName("fenceagentsremediation-resource")
 )
 
-func SetupFARWebhookWithManager(mgr ctrl.Manager) error {
+func SetupFARWebhookWithManager(mgr ctrl.Manager, trust *boundary.Trust) error {
 	return ctrl.NewWebhookManagedBy(mgr, &remediationv1alpha1.FenceAgentsRemediation{}).
 		WithValidator(&remediationv1alpha1.FARValidator{
 			Client: mgr.GetClient(),
+			Trust:  trust,
 		}).
 		WithDefaulter(&farDefaulter{
 			Client: mgr.GetClient(),

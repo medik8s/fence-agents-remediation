@@ -26,6 +26,7 @@ import (
 	"time"
 
 	"github.com/go-logr/logr"
+	"github.com/medik8s/common/pkg/boundary"
 	commonEvents "github.com/medik8s/common/pkg/events"
 
 	apiErrors "k8s.io/apimachinery/pkg/api/errors"
@@ -51,6 +52,13 @@ type FenceAgentsRemediationTemplateReconciler struct {
 	Scheme   *runtime.Scheme
 	Recorder record.EventRecorder
 	Executor *cli.Executer
+	// Gate enforces the trusted-namespace boundary (CVE-2026-133354): a
+	// FenceAgentsRemediationTemplate outside the trusted namespaces is
+	// ignored before its fence-agent status validation (which executes the
+	// template's agent against sampled nodes) can run. It is required; the
+	// GatedReconciler installed by SetupWithManager fails closed if it is
+	// not wired.
+	Gate *boundary.Gate
 }
 
 // ParameterValidationResult contains the results of parameter validation
@@ -255,7 +263,12 @@ func (r *FenceAgentsRemediationTemplateReconciler) calculateSampleSize(totalNumb
 func (r *FenceAgentsRemediationTemplateReconciler) SetupWithManager(mgr ctrl.Manager) error {
 	return ctrl.NewControllerManagedBy(mgr).
 		For(&v1alpha1.FenceAgentsRemediationTemplate{}).
-		Complete(r)
+		Complete(&GatedReconciler[*v1alpha1.FenceAgentsRemediationTemplate]{
+			Gate:   r.Gate,
+			Reader: r.Client,
+			New:    func() *v1alpha1.FenceAgentsRemediationTemplate { return &v1alpha1.FenceAgentsRemediationTemplate{} },
+			Next:   r,
+		})
 }
 
 // runFenceStatus validates fence agent parameters by running a status command

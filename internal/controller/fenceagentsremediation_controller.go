@@ -26,6 +26,7 @@ import (
 
 	"github.com/go-logr/logr"
 	commonAnnotations "github.com/medik8s/common/pkg/annotations"
+	"github.com/medik8s/common/pkg/boundary"
 	commonConditions "github.com/medik8s/common/pkg/conditions"
 	commonEvents "github.com/medik8s/common/pkg/events"
 	commonResources "github.com/medik8s/common/pkg/resources"
@@ -54,13 +55,28 @@ type FenceAgentsRemediationReconciler struct {
 	Scheme   *runtime.Scheme
 	Recorder record.EventRecorder
 	Executor *cli.Executer
+	// Gate enforces the trusted-namespace boundary (CVE-2026-133354):
+	// FenceAgentsRemediation CRs outside the trusted namespaces (the
+	// operator's own namespace plus the openshift-workload-availability
+	// prefix) are ignored before any side effect. It is required; the
+	// GatedReconciler installed by SetupWithManager fails closed if it is
+	// not wired.
+	Gate *boundary.Gate
 }
 
-// SetupWithManager sets up the controller with the Manager.
+// SetupWithManager sets up the controller with the Manager. The reconciler is
+// wrapped in a GatedReconciler so the trusted-namespace boundary runs before
+// any side effect while Reconcile itself stays unmodified (see
+// gated_reconciler.go for why that matters for backports).
 func (r *FenceAgentsRemediationReconciler) SetupWithManager(mgr ctrl.Manager) error {
 	return ctrl.NewControllerManagedBy(mgr).
 		For(&v1alpha1.FenceAgentsRemediation{}).
-		Complete(r)
+		Complete(&GatedReconciler[*v1alpha1.FenceAgentsRemediation]{
+			Gate:   r.Gate,
+			Reader: r.Client,
+			New:    func() *v1alpha1.FenceAgentsRemediation { return &v1alpha1.FenceAgentsRemediation{} },
+			Next:   r,
+		})
 }
 
 // +kubebuilder:rbac:groups=storage.k8s.io,resources=volumeattachments,verbs=get;list;watch;delete
@@ -72,6 +88,7 @@ func (r *FenceAgentsRemediationReconciler) SetupWithManager(mgr ctrl.Manager) er
 // +kubebuilder:rbac:groups=fence-agents-remediation.medik8s.io,resources=fenceagentsremediations,verbs=get;list;watch;create;update;patch;delete
 // +kubebuilder:rbac:groups=fence-agents-remediation.medik8s.io,resources=fenceagentsremediations/status,verbs=get;update;patch
 // +kubebuilder:rbac:groups=fence-agents-remediation.medik8s.io,resources=fenceagentsremediations/finalizers,verbs=update
+// +kubebuilder:rbac:groups=core,resources=events,verbs=create;patch
 
 // Reconcile is part of the main kubernetes reconciliation loop which aims to
 // move the current state of the cluster closer to the desired state.

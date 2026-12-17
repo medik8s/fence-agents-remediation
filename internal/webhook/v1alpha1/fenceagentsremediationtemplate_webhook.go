@@ -21,6 +21,7 @@ import (
 	"fmt"
 
 	commonAnnotations "github.com/medik8s/common/pkg/annotations"
+	"github.com/medik8s/common/pkg/boundary"
 
 	corev1 "k8s.io/api/core/v1"
 	apiErrors "k8s.io/apimachinery/pkg/api/errors"
@@ -38,10 +39,11 @@ var (
 	webhookFARTemplateLog = logf.Log.WithName("fenceagentsremediationtemplate-resource")
 )
 
-func SetupFARTemplateWebhookWithManager(mgr ctrl.Manager) error {
+func SetupFARTemplateWebhookWithManager(mgr ctrl.Manager, trust *boundary.Trust) error {
 	return ctrl.NewWebhookManagedBy(mgr, &remediationv1alpha1.FenceAgentsRemediationTemplate{}).
 		WithValidator(&remediationv1alpha1.FARTemplateValidator{
 			Client: mgr.GetClient(),
+			Trust:  trust,
 		}).
 		WithDefaulter(&farTemplateDefaulter{
 			Client: mgr.GetClient(),

@@ -24,6 +24,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/medik8s/common/pkg/boundary"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	"go.uber.org/zap/zapcore"
@@ -140,12 +141,32 @@ var _ = BeforeSuite(func() {
 	executor := cli.NewFakeExecuter(k8sClient, controlledRun, fakeRecorder)
 	os.Setenv("DEPLOYMENT_NAMESPACE", defaultNamespace)
 
+	// The trusted-namespace boundary mirrors a deployment on defaultNamespace
+	// (set via DEPLOYMENT_NAMESPACE above); existing tests place CRs there,
+	// which is therefore trusted as the operator namespace.
+	boundaryTrust, err := boundary.NewTrust(defaultNamespace)
+	Expect(err).NotTo(HaveOccurred())
+	farGate, err := boundary.NewGate(boundaryTrust,
+		boundary.WithClient(k8sClient),
+		boundary.WithRecorder(fakeRecorder),
+		boundary.WithKind("FenceAgentsRemediation"),
+		boundary.WithOwnedFinalizers(v1alpha1.FARFinalizer),
+	)
+	Expect(err).NotTo(HaveOccurred())
+	fartGate, err := boundary.NewGate(boundaryTrust,
+		boundary.WithClient(k8sClient),
+		boundary.WithRecorder(fakeRecorder),
+		boundary.WithKind("FenceAgentsRemediationTemplate"),
+	)
+	Expect(err).NotTo(HaveOccurred())
+
 	err = (&FenceAgentsRemediationReconciler{
 		Client:   k8sClient,
 		Log:      k8sManager.GetLogger().WithName("test far reconciler"),
 		Scheme:   k8sManager.GetScheme(),
 		Recorder: fakeRecorder,
 		Executor: executor,
+		Gate:     farGate,
 	}).SetupWithManager(k8sManager)
 	Expect(err).NotTo(HaveOccurred())
 
@@ -156,6 +177,7 @@ var _ = BeforeSuite(func() {
 		Scheme:   k8sManager.GetScheme(),
 		Recorder: fakeRecorder,
 		Executor: templateExecutor,
+		Gate:     fartGate,
 	}).SetupWithManager(k8sManager)
 	Expect(err).NotTo(HaveOccurred())
 
