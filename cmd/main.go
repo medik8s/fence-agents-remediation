@@ -176,6 +176,9 @@ func main() {
 	}
 	fenceagentsremediationv1alpha1.SetOutOfServiceTaintSupported(isOutOfServiceTaintSupported)
 
+	// The trusted-namespace boundary (CVE-2026-133354): see boundary_setup.go.
+	trust, farGate, fartGate := setupBoundary(mgr)
+
 	executer, err := cli.NewExecuter(mgr.GetClient(), mgr.GetEventRecorderFor(farControllerName+"-executer"))
 	if err != nil {
 		setupLog.Error(err, "unable to create executer")
@@ -188,16 +191,17 @@ func main() {
 		Scheme:   mgr.GetScheme(),
 		Recorder: mgr.GetEventRecorderFor(farControllerName),
 		Executor: executer,
+		Gate:     farGate,
 	}).SetupWithManager(mgr); err != nil {
 		setupLog.Error(err, "unable to create controller", "controller", farControllerName)
 		os.Exit(1)
 	}
 
-	if err = webhookv1alpha1.SetupFARWebhookWithManager(mgr); err != nil {
+	if err = webhookv1alpha1.SetupFARWebhookWithManager(mgr, trust); err != nil {
 		setupLog.Error(err, "unable to create webhook", "webhook", "FenceAgentsRemediation")
 		os.Exit(1)
 	}
-	if err = webhookv1alpha1.SetupFARTemplateWebhookWithManager(mgr); err != nil {
+	if err = webhookv1alpha1.SetupFARTemplateWebhookWithManager(mgr, trust); err != nil {
 		setupLog.Error(err, "unable to create webhook", "webhook", "FenceAgentsRemediationTemplate")
 		os.Exit(1)
 	}
@@ -207,11 +211,15 @@ func main() {
 		Scheme:   mgr.GetScheme(),
 		Recorder: mgr.GetEventRecorderFor(fartControllerName),
 		Executor: executer,
+		Gate:     fartGate,
 	}).SetupWithManager(mgr); err != nil {
 		setupLog.Error(err, "unable to create controller", "controller", "FenceAgentsRemediationTemplate")
 		os.Exit(1)
 	}
 	//+kubebuilder:scaffold:builder
+
+	// Report objects that the boundary is about to start ignoring.
+	runBoundaryPreflight(mgr, trust)
 
 	// Set up TLS profile watcher for dynamic profile changes (OpenShift only)
 	ctx, cancel := context.WithCancel(ctrl.SetupSignalHandler())

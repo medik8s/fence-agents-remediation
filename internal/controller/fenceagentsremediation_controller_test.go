@@ -933,35 +933,48 @@ func isEventOccurred(eventType, eventReason, eventMessage string) bool {
 	expected := fmt.Sprintf("%s %s [remediation] %s", eventType, eventReason, eventMessage)
 	isEventMatch := false
 
-	unMatchedEvents := make(chan string, len(fakeRecorder.Events))
-	isDone := false
+	// Unmatched events are collected in test-owned storage: sizing a buffer
+	// from the live channel deadlocks the drain loop when the recorder
+	// emits more events after the buffer was sized, and a blocking restore
+	// send with no receiver hangs outright - the shared recorder can have a
+	// concurrent producer at any point in the drain.
+	var unmatched []string
 	for {
 		select {
 		case event := <-fakeRecorder.Events:
-			if isEventMatch = event == expected; isEventMatch {
-				isDone = true
+			if event == expected {
+				isEventMatch = true
 			} else {
-				unMatchedEvents <- event
+				unmatched = append(unmatched, event)
 			}
 		default:
-			isDone = true
-		}
-		if isDone {
-			break
-		}
-	}
+			// Restore non-blockingly: the channel was just drained of
+			// exactly these events, so this only hits the default branch
+			// if a concurrent producer filled it again mid-restore.
+			for _, e := range unmatched {
+				select {
+				case fakeRecorder.Events <- e:
+				default:
+				}
+			}
 
-	close(unMatchedEvents)
-	for unMatchedEvent := range unMatchedEvents {
-		fakeRecorder.Events <- unMatchedEvent
+			return isEventMatch
+		}
 	}
-	return isEventMatch
 }
 
-// clearEvents loop over the events channel until it is empty from events
+// clearEvents drains the events channel until it stays empty through a
+// settle check: a deletion or finalizer update can trigger one more
+// reconcile whose event lands after an initial drain, and that leftover
+// would reach whichever spec runs next under Ginkgo's randomized ordering.
 func clearEvents() {
-	for len(fakeRecorder.Events) > 0 {
-		<-fakeRecorder.Events
+	quiet := false
+	for !quiet {
+		for len(fakeRecorder.Events) > 0 {
+			<-fakeRecorder.Events
+		}
+		time.Sleep(250 * time.Millisecond)
+		quiet = len(fakeRecorder.Events) == 0
 	}
 	log.Info("Cleanup: events list is empty")
 }

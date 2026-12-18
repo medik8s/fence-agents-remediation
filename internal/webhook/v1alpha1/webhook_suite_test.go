@@ -26,11 +26,13 @@ import (
 	"testing"
 	"time"
 
+	"github.com/medik8s/common/pkg/boundary"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
 	admissionv1 "k8s.io/api/admission/v1"
 	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/client-go/rest"
 	ctrl "sigs.k8s.io/controller-runtime"
@@ -129,11 +131,20 @@ var _ = BeforeSuite(func() {
 		Client: k8sClient,
 	}
 
+	// The trust mirrors a deployment on the "default" namespace; the suite
+	// fixtures live there and in testNs, which is added as a trusted
+	// namespace the way the deployment-level env knob would. The boundary
+	// behavior itself is covered by the validator unit tests.
+	boundaryTrust, err := boundary.NewTrust(metav1.NamespaceDefault, boundary.WithTrustedNamespaces(testNs))
+	Expect(err).NotTo(HaveOccurred())
+
 	farValidator = &remediationv1alpha1.FARValidator{
 		Client: mockValidatorClient,
+		Trust:  boundaryTrust,
 	}
 	farTemplateValidator = &remediationv1alpha1.FARTemplateValidator{
 		Client: mockValidatorClient,
+		Trust:  boundaryTrust,
 	}
 
 	// initalize webhook agentValidator with a dummy function to check if agents name match the validAgentName
@@ -157,10 +168,10 @@ var _ = BeforeSuite(func() {
 	})
 	Expect(err).NotTo(HaveOccurred())
 
-	err = SetupFARWebhookWithManager(mgr)
+	err = SetupFARWebhookWithManager(mgr, boundaryTrust)
 	Expect(err).NotTo(HaveOccurred())
 
-	err = SetupFARTemplateWebhookWithManager(mgr)
+	err = SetupFARTemplateWebhookWithManager(mgr, boundaryTrust)
 	Expect(err).NotTo(HaveOccurred())
 
 	//+kubebuilder:scaffold:webhook

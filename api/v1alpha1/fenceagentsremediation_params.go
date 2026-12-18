@@ -24,6 +24,7 @@ import (
 	"slices"
 
 	commonAnnotations "github.com/medik8s/common/pkg/annotations"
+	"github.com/medik8s/common/pkg/boundary"
 
 	corev1 "k8s.io/api/core/v1"
 	apiErrors "k8s.io/apimachinery/pkg/api/errors"
@@ -76,16 +77,41 @@ type SecretParams struct {
 // +kubebuilder:object:generate=false
 type FARValidator struct {
 	Client client.Client
+	// Trust enforces the trusted-namespace boundary (CVE-2026-133354) at
+	// admission. It is fast feedback only: the controller-side Gate
+	// re-checks every reconcile, which is why failurePolicy=Fail on the
+	// webhook never weakens the boundary. Required: a nil Trust denies
+	// (fail closed).
+	Trust *boundary.Trust
 }
 
 var _ admission.Validator[*FenceAgentsRemediation] = &FARValidator{}
 
 func (v *FARValidator) ValidateCreate(ctx context.Context, far *FenceAgentsRemediation) (admission.Warnings, error) {
-	return validateSpec(ctx, v.Client, &far.Spec, far)
+	warnings, err := validateSpec(ctx, v.Client, &far.Spec, far)
+	return warnings, utilErrors.NewAggregate([]error{
+		err,
+		validateNamespaceBoundary(v.Trust, far, nil),
+	})
 }
 
-func (v *FARValidator) ValidateUpdate(ctx context.Context, _, newFAR *FenceAgentsRemediation) (admission.Warnings, error) {
-	return validateSpec(ctx, v.Client, &newFAR.Spec, newFAR)
+func (v *FARValidator) ValidateUpdate(ctx context.Context, oldFAR, newFAR *FenceAgentsRemediation) (admission.Warnings, error) {
+	// A terminating object only receives finalizer-removal updates (the
+	// operator strips its finalizer when the deletion is processed, and the
+	// boundary Gate releases the operator's finalizer on terminating foreign
+	// CRs). Spec validation reads the Secrets referenced by the spec, which
+	// may already be gone during teardown; rejecting the update would leave
+	// the CR stuck in Terminating forever. A terminating object can never be
+	// remediated, so skipping spec validation adds no exposure - the same
+	// rationale as the boundary's terminating-CR exemption.
+	if !oldFAR.GetDeletionTimestamp().IsZero() {
+		return nil, validateNamespaceBoundary(v.Trust, newFAR, oldFAR)
+	}
+	warnings, err := validateSpec(ctx, v.Client, &newFAR.Spec, newFAR)
+	return warnings, utilErrors.NewAggregate([]error{
+		err,
+		validateNamespaceBoundary(v.Trust, newFAR, oldFAR),
+	})
 }
 
 func (v *FARValidator) ValidateDelete(ctx context.Context, far *FenceAgentsRemediation) (admission.Warnings, error) {
@@ -97,12 +123,19 @@ func (v *FARValidator) ValidateDelete(ctx context.Context, far *FenceAgentsRemed
 // +kubebuilder:object:generate=false
 type FARTemplateValidator struct {
 	Client client.Client
+	// Trust enforces the trusted-namespace boundary (CVE-2026-133354) at
+	// admission; see FARValidator.Trust.
+	Trust *boundary.Trust
 }
 
 var _ admission.Validator[*FenceAgentsRemediationTemplate] = &FARTemplateValidator{}
 
 func (v *FARTemplateValidator) ValidateCreate(ctx context.Context, tmpl *FenceAgentsRemediationTemplate) (admission.Warnings, error) {
-	return validateSpec(ctx, v.Client, &tmpl.Spec.Template.Spec, tmpl)
+	warnings, err := validateSpec(ctx, v.Client, &tmpl.Spec.Template.Spec, tmpl)
+	return warnings, utilErrors.NewAggregate([]error{
+		err,
+		validateNamespaceBoundary(v.Trust, tmpl, nil),
+	})
 }
 
 func (v *FARTemplateValidator) ValidateUpdate(ctx context.Context, oldTmpl, newTmpl *FenceAgentsRemediationTemplate) (admission.Warnings, error) {
@@ -110,6 +143,7 @@ func (v *FARTemplateValidator) ValidateUpdate(ctx context.Context, oldTmpl, newT
 	aggregated := utilErrors.NewAggregate([]error{
 		err,
 		validateTemplateForSharedSecretDefaultName(ctx, v.Client, oldTmpl, newTmpl),
+		validateNamespaceBoundary(v.Trust, newTmpl, oldTmpl),
 	})
 	return warnings, aggregated
 }
