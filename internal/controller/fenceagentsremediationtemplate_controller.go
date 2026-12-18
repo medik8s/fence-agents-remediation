@@ -90,6 +90,7 @@ var (
 // - https://pkg.go.dev/sigs.k8s.io/controller-runtime@v0.11.2/pkg/reconcile
 func (r *FenceAgentsRemediationTemplateReconciler) Reconcile(ctx context.Context, req ctrl.Request) (finalResult ctrl.Result, finalErr error) {
 	if req.Namespace == "" || !r.trust.IsTrusted(req.Namespace) {
+		r.Log.Info("Ignoring FenceAgentsRemediationTemplate in untrusted namespace", "namespace", req.Namespace, "name", req.Name)
 		return ctrl.Result{}, nil
 	}
 
