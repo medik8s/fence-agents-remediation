@@ -145,7 +145,8 @@ var _ = Describe("FenceAgentsRemediationTemplate Validation", func() {
 			It("should be rejected", func() {
 				farTemplate := &remediationv1alpha1.FenceAgentsRemediationTemplate{
 					ObjectMeta: metav1.ObjectMeta{
-						Name: "test-" + validAgentName + "-template",
+						Name:      "test-" + validAgentName + "-template",
+						Namespace: testNs,
 					},
 					Spec: remediationv1alpha1.FenceAgentsRemediationTemplateSpec{
 						Template: remediationv1alpha1.FenceAgentsRemediationTemplateResource{
@@ -759,7 +760,7 @@ func getTestFART() *remediationv1alpha1.FenceAgentsRemediationTemplate {
 	return &remediationv1alpha1.FenceAgentsRemediationTemplate{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      "test-fart",
-			Namespace: metav1.NamespaceDefault,
+			Namespace: testNs,
 		}, Spec: remediationv1alpha1.FenceAgentsRemediationTemplateSpec{Template: remediationv1alpha1.FenceAgentsRemediationTemplateResource{Spec: getTestFAR(validAgentName).Spec}}}
 }
 

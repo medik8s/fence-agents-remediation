@@ -81,10 +81,18 @@ type FARValidator struct {
 var _ admission.Validator[*FenceAgentsRemediation] = &FARValidator{}
 
 func (v *FARValidator) ValidateCreate(ctx context.Context, far *FenceAgentsRemediation) (admission.Warnings, error) {
+	if err := ValidateTrustedNamespace("FenceAgentsRemediation", far.Name, far.Namespace); err != nil {
+		paramsLog.Info("Admission denied", "operation", "CREATE", "name", far.Name, "namespace", far.Namespace, "reason", err.Error())
+		return admission.Warnings{}, err
+	}
 	return validateSpec(ctx, v.Client, &far.Spec, far)
 }
 
 func (v *FARValidator) ValidateUpdate(ctx context.Context, _, newFAR *FenceAgentsRemediation) (admission.Warnings, error) {
+	if err := ValidateTrustedNamespace("FenceAgentsRemediation", newFAR.Name, newFAR.Namespace); err != nil {
+		paramsLog.Info("Admission denied", "operation", "UPDATE", "name", newFAR.Name, "namespace", newFAR.Namespace, "reason", err.Error())
+		return admission.Warnings{}, err
+	}
 	return validateSpec(ctx, v.Client, &newFAR.Spec, newFAR)
 }
 
@@ -102,10 +110,18 @@ type FARTemplateValidator struct {
 var _ admission.Validator[*FenceAgentsRemediationTemplate] = &FARTemplateValidator{}
 
 func (v *FARTemplateValidator) ValidateCreate(ctx context.Context, tmpl *FenceAgentsRemediationTemplate) (admission.Warnings, error) {
+	if err := ValidateTrustedNamespace("FenceAgentsRemediationTemplate", tmpl.Name, tmpl.Namespace); err != nil {
+		paramsLog.Info("Admission denied", "operation", "CREATE", "name", tmpl.Name, "namespace", tmpl.Namespace, "reason", err.Error())
+		return admission.Warnings{}, err
+	}
 	return validateSpec(ctx, v.Client, &tmpl.Spec.Template.Spec, tmpl)
 }
 
 func (v *FARTemplateValidator) ValidateUpdate(ctx context.Context, oldTmpl, newTmpl *FenceAgentsRemediationTemplate) (admission.Warnings, error) {
+	if err := ValidateTrustedNamespace("FenceAgentsRemediationTemplate", newTmpl.Name, newTmpl.Namespace); err != nil {
+		paramsLog.Info("Admission denied", "operation", "UPDATE", "name", newTmpl.Name, "namespace", newTmpl.Namespace, "reason", err.Error())
+		return admission.Warnings{}, err
+	}
 	warnings, err := validateSpec(ctx, v.Client, &newTmpl.Spec.Template.Spec, newTmpl)
 	aggregated := utilErrors.NewAggregate([]error{
 		err,
