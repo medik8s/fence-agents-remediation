@@ -312,7 +312,7 @@ func getFAR(agentName string, strategy remediationv1alpha1.RemediationStrategyTy
 	return &remediationv1alpha1.FenceAgentsRemediation{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      "test-far",
-			Namespace: metav1.NamespaceDefault,
+			Namespace: testNs,
 		},
 		Spec: remediationv1alpha1.FenceAgentsRemediationSpec{
 			Agent:               agentName,

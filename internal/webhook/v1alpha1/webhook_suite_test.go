@@ -21,6 +21,7 @@ import (
 	"crypto/tls"
 	"fmt"
 	"net"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -31,6 +32,7 @@ import (
 
 	admissionv1 "k8s.io/api/admission/v1"
 	corev1 "k8s.io/api/core/v1"
+	v1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/client-go/rest"
 	ctrl "sigs.k8s.io/controller-runtime"
@@ -92,6 +94,11 @@ func TestAPIs(t *testing.T) {
 var _ = BeforeSuite(func() {
 	logf.SetLogger(zap.New(zap.WriteTo(GinkgoWriter), zap.UseDevMode(true)))
 
+	// The trusted-namespace boundary fails closed when DEPLOYMENT_NAMESPACE
+	// is unset; set it to the test namespace so the validator calls and the
+	// admissions through the test API server reach the spec validations.
+	os.Setenv("DEPLOYMENT_NAMESPACE", testNs)
+
 	ctx, cancel = context.WithCancel(context.TODO())
 
 	By("bootstrapping test environment")
@@ -124,6 +131,16 @@ var _ = BeforeSuite(func() {
 	k8sClient, err = client.New(cfg, client.Options{Scheme: scheme})
 	Expect(err).NotTo(HaveOccurred())
 	Expect(k8sClient).NotTo(BeNil())
+
+	// Create the namespace used by the specs that create CRs through the
+	// API server; the trusted-namespace boundary only admits CRs in the
+	// configured deployment namespace (testNs).
+	By("creating the test namespace")
+	testNamespace := &corev1.Namespace{ObjectMeta: v1.ObjectMeta{Name: testNs}}
+	err = k8sClient.Get(ctx, client.ObjectKeyFromObject(testNamespace), testNamespace)
+	if err != nil {
+		Expect(k8sClient.Create(ctx, testNamespace)).To(Succeed())
+	}
 
 	mockValidatorClient = &mockClient{
 		Client: k8sClient,
