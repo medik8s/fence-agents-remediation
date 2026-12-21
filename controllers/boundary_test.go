@@ -1,5 +1,5 @@
 /*
-Copyright 2021.
+Copyright 2023.
 
 Licensed under the Apache License, Version 2.0 (the "License");
 you may not use this file except in compliance with the License.
@@ -30,6 +30,11 @@ func TestIgnoreUntrustedNamespace(t *testing.T) {
 	g := NewWithT(t)
 	trust, err := boundary.NewTrust("operator")
 	g.Expect(err).NotTo(HaveOccurred())
+	// Pin the default trusted prefix: the prefix itself and its dash
+	// forms are trusted, lookalikes without the dash are not.
+	g.Expect(trust.IsTrusted("openshift-workload-availability")).To(BeTrue())
+	g.Expect(trust.IsTrusted("openshift-workload-availability-tenant")).To(BeTrue())
+	g.Expect(trust.IsTrusted("openshift-workload-availabilityevil")).To(BeFalse())
 	// No client is provided. Ignored requests must return before any API call.
 	r := &FenceAgentsRemediationReconciler{trust: trust}
 	req := ctrl.Request{NamespacedName: client.ObjectKey{Namespace: "tenant", Name: "test"}}

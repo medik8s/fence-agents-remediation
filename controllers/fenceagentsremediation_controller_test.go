@@ -984,3 +984,34 @@ func cleanupFar(ctx context.Context, far *v1alpha1.FenceAgentsRemediation) error
 	}, pollInterval, timeoutPostRemediation).Should(BeNil(), "CR should be deleted")
 	return nil
 }
+
+var _ = Describe("FAR untrusted namespace boundary", func() {
+	It("ignores a CR created outside the trusted namespaces", func() {
+		plogs.Clear()
+
+		tenantNamespace := &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: "tenant-boundary"}}
+		err := k8sClient.Create(context.Background(), tenantNamespace)
+		if err != nil && !apierrors.IsAlreadyExists(err) {
+			Expect(err).To(Succeed())
+		}
+		DeferCleanup(k8sClient.Delete, tenantNamespace)
+
+		ignored := &v1alpha1.FenceAgentsRemediation{
+			ObjectMeta: metav1.ObjectMeta{Name: "untrusted-node", Namespace: tenantNamespace.Name},
+			Spec:       v1alpha1.FenceAgentsRemediationSpec{Agent: fenceAgentIPMI},
+		}
+		Expect(k8sClient.Create(context.Background(), ignored)).To(Succeed())
+		DeferCleanup(k8sClient.Delete, ignored)
+
+		// The gate must ignore the CR before any side effect: no finalizer
+		// and no status conditions are ever written, in contrast to trusted CRs.
+		Consistently(func() []metav1.Condition {
+			if err := k8sClient.Get(context.Background(), client.ObjectKeyFromObject(ignored), ignored); err != nil {
+				return nil
+			}
+			return ignored.Status.Conditions
+		}, "5s", "1s").Should(BeEmpty())
+		Expect(ignored.GetFinalizers()).To(BeEmpty())
+		Expect(plogs.Contains("Ignoring FenceAgentsRemediation in untrusted namespace")).To(BeTrue())
+	})
+})
