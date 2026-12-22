@@ -37,3 +37,12 @@ func TestIgnoreUntrustedNamespace(t *testing.T) {
 	g.Expect(err).NotTo(HaveOccurred())
 	g.Expect(result).To(Equal(ctrl.Result{}))
 }
+
+func TestTrustedNamespaces(t *testing.T) {
+	g := NewWithT(t)
+	// MachineHealthCheck creates remediation requests in openshift-machine-api.
+	trust, err := newNamespaceTrust("operator")
+	g.Expect(err).NotTo(HaveOccurred())
+	g.Expect(trust.IsTrusted("openshift-machine-api")).To(BeTrue())
+	g.Expect(trust.IsTrusted("openshift-machine-api-other")).To(BeFalse())
+}
