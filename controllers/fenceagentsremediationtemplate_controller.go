@@ -26,6 +26,7 @@ import (
 	"time"
 
 	"github.com/go-logr/logr"
+	"github.com/medik8s/common/pkg/boundary"
 	commonEvents "github.com/medik8s/common/pkg/events"
 
 	apiErrors "k8s.io/apimachinery/pkg/api/errors"
@@ -51,6 +52,7 @@ type FenceAgentsRemediationTemplateReconciler struct {
 	Scheme   *runtime.Scheme
 	Recorder record.EventRecorder
 	Executor *cli.Executer
+	trust    *boundary.Trust
 }
 
 // ParameterValidationResult contains the results of parameter validation
@@ -87,6 +89,11 @@ var (
 // For more details, check Reconcile and its Result here:
 // - https://pkg.go.dev/sigs.k8s.io/controller-runtime@v0.11.2/pkg/reconcile
 func (r *FenceAgentsRemediationTemplateReconciler) Reconcile(ctx context.Context, req ctrl.Request) (finalResult ctrl.Result, finalErr error) {
+	if req.Namespace == "" || !r.trust.IsTrusted(req.Namespace) {
+		r.Log.Info("Ignoring FenceAgentsRemediationTemplate in untrusted namespace", "namespace", req.Namespace, "name", req.Name)
+		return ctrl.Result{}, nil
+	}
+
 	r.Log.Info("Begin FenceAgentsRemediationTemplate Reconcile")
 	defer r.Log.Info("Finish FenceAgentsRemediationTemplate Reconcile")
 
@@ -253,6 +260,15 @@ func (r *FenceAgentsRemediationTemplateReconciler) calculateSampleSize(totalNumb
 
 // SetupWithManager sets up the controller with the Manager.
 func (r *FenceAgentsRemediationTemplateReconciler) SetupWithManager(mgr ctrl.Manager) error {
+	namespace, err := utils.GetDeploymentNamespace()
+	if err != nil {
+		return err
+	}
+	trust, err := boundary.NewTrust(namespace)
+	if err != nil {
+		return err
+	}
+	r.trust = trust
 	return ctrl.NewControllerManagedBy(mgr).
 		For(&v1alpha1.FenceAgentsRemediationTemplate{}).
 		Complete(r)

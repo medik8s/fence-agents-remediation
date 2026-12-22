@@ -26,6 +26,7 @@ import (
 
 	"github.com/go-logr/logr"
 	commonAnnotations "github.com/medik8s/common/pkg/annotations"
+	"github.com/medik8s/common/pkg/boundary"
 	commonConditions "github.com/medik8s/common/pkg/conditions"
 	commonEvents "github.com/medik8s/common/pkg/events"
 	commonResources "github.com/medik8s/common/pkg/resources"
@@ -54,10 +55,20 @@ type FenceAgentsRemediationReconciler struct {
 	Scheme   *runtime.Scheme
 	Recorder record.EventRecorder
 	Executor *cli.Executer
+	trust    *boundary.Trust
 }
 
 // SetupWithManager sets up the controller with the Manager.
 func (r *FenceAgentsRemediationReconciler) SetupWithManager(mgr ctrl.Manager) error {
+	namespace, err := utils.GetDeploymentNamespace()
+	if err != nil {
+		return err
+	}
+	trust, err := boundary.NewTrust(namespace)
+	if err != nil {
+		return err
+	}
+	r.trust = trust
 	return ctrl.NewControllerManagedBy(mgr).
 		For(&v1alpha1.FenceAgentsRemediation{}).
 		Complete(r)
@@ -83,6 +94,11 @@ func (r *FenceAgentsRemediationReconciler) SetupWithManager(mgr ctrl.Manager) er
 // For more details, check Reconcile and its Result here:
 // - https://pkg.go.dev/sigs.k8s.io/controller-runtime@v0.11.2/pkg/reconcile
 func (r *FenceAgentsRemediationReconciler) Reconcile(ctx context.Context, req ctrl.Request) (finalResult ctrl.Result, finalErr error) {
+	if req.Namespace == "" || !r.trust.IsTrusted(req.Namespace) {
+		r.Log.Info("Ignoring FenceAgentsRemediation in untrusted namespace", "namespace", req.Namespace, "name", req.Name)
+		return ctrl.Result{}, nil
+	}
+
 	r.Log.Info("Begin FenceAgentsRemediation Reconcile")
 	defer r.Log.Info("Finish FenceAgentsRemediation Reconcile")
 	// Reconcile requeue results
