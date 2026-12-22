@@ -37,7 +37,7 @@ IMAGE_REGISTRY ?= quay.io/medik8s
 export IMAGE_REGISTRY
 
 # When no version is set, use latest as image tags
-DEFAULT_VERSION := 0.0.1
+DEFAULT_VERSION := 0.7.2
 ifeq ($(origin VERSION), undefined)
 IMAGE_TAG = latest
 else ifeq ($(VERSION), $(DEFAULT_VERSION))
@@ -525,7 +525,7 @@ test-e2e: ginkgo ## Run end to end (E2E) tests
 # Revert all version or build date related changes
 .PHONY: bundle-reset
 bundle-reset:
-	VERSION=0.0.1 $(MAKE) manifests bundle
+	VERSION=$(DEFAULT_VERSION) $(MAKE) manifests bundle
 
 .PHONY: full-gen
 full-gen: go-verify manifests  generate manifests fmt bundle fix-imports bundle-reset ## generates all automatically generated content
