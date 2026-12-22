@@ -122,7 +122,7 @@ For deployment of FAR using these images you need:
 * A valid `$KUBECONFIG` is configured to access your cluster.
 
 * Run `operator-sdk run bundle quay.io/medik8s/fence-agents-remediation-operator-bundle:latest` to deploy the FAR's latest version on the current namespace.
-  Another way to achieve that is running `BUNDLE_RUN_NAMESPACE=<INSTALLED_NAMESPACE> make bundle-run` to install FAR on *<INSTALLED_NAMESPACE>* namespace.
+  Another way to achieve that is running `OPERATOR_NAMESPACE=<INSTALLED_NAMESPACE> make bundle-run BUNDLE_IMG=quay.io/medik8s/fence-agents-remediation-operator-bundle:latest` to install FAR on *<INSTALLED_NAMESPACE>* namespace.
 
 > *Note*: Installing FAR on a new namesapce (e.g., ns) requires setting some labels on the namespace prior to installing FAR:
 > ```
