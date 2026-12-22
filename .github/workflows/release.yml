@@ -35,7 +35,7 @@ jobs:
     runs-on: ubuntu-22.04
     env:
       VERSION: ${{ inputs.version }}
-      PREVIOUS_VERSION: ${{ inputs.previous_version }}
+      PREVIOUS_VERSION: ${{ inputs.previous_version || '0.8.2' }}
       OCP_VERSION: ${{ inputs.ocp_version }}
     steps:
       - name: Log inputs
@@ -97,6 +97,7 @@ jobs:
     secrets: inherit
     with:
       version: ${{ inputs.version }}
+      previous_version: ${{ inputs.previous_version || '0.8.2' }}
       community: 'K8S'
       make_targets: "bundle-community-k8s"
       checkout_ref: ${{ inputs.checkout_ref }}
@@ -106,7 +107,7 @@ jobs:
     secrets: inherit
     with:
       version: ${{ inputs.version }}
-      previous_version: ${{ inputs.previous_version }}
+      previous_version: ${{ inputs.previous_version || '0.8.2' }}
       ocp_version: ${{ inputs.ocp_version }}
       community: 'OKD'
       make_targets: "bundle-community-okd"

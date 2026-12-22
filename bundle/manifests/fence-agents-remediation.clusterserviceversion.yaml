@@ -381,7 +381,7 @@ spec:
                   valueFrom:
                     fieldRef:
                       fieldPath: metadata.namespace
-                image: quay.io/medik8s/fence-agents-remediation-operator:latest
+                image: quay.io/medik8s/fence-agents-remediation-operator:v0.8.3
                 lifecycle:
                   postStart:
                     exec:
