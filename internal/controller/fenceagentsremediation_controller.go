@@ -58,13 +58,19 @@ type FenceAgentsRemediationReconciler struct {
 	Executor *cli.Executer
 }
 
+// newNamespaceTrust builds the trusted-namespace boundary (CVE-2026-133354).
+// MachineHealthCheck creates remediation requests in openshift-machine-api.
+func newNamespaceTrust(namespace string) (*boundary.Trust, error) {
+	return boundary.NewTrust(namespace, boundary.WithTrustedNamespaces("openshift-machine-api"))
+}
+
 // SetupWithManager sets up the controller with the Manager.
 func (r *FenceAgentsRemediationReconciler) SetupWithManager(mgr ctrl.Manager) error {
 	namespace, err := utils.GetDeploymentNamespace()
 	if err != nil {
 		return err
 	}
-	trust, err := boundary.NewTrust(namespace)
+	trust, err := newNamespaceTrust(namespace)
 	if err != nil {
 		return err
 	}

@@ -265,7 +265,7 @@ func (r *FenceAgentsRemediationTemplateReconciler) SetupWithManager(mgr ctrl.Man
 	if err != nil {
 		return err
 	}
-	trust, err := boundary.NewTrust(namespace)
+	trust, err := newNamespaceTrust(namespace)
 	if err != nil {
 		return err
 	}
