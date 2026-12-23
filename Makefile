@@ -37,7 +37,7 @@ IMAGE_REGISTRY ?= quay.io/medik8s
 export IMAGE_REGISTRY
 
 DEFAULT_VERSION := 0.7.2
-IMAGE_TAG ?= v$(VERSION)
+IMAGE_TAG = v$(VERSION)
 export IMAGE_TAG
 
 CHANNELS = stable
