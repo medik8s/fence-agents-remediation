@@ -36,15 +36,8 @@ BLUE_ICON_PATH = "./config/assets/medik8s_blue_icon.png"
 IMAGE_REGISTRY ?= quay.io/medik8s
 export IMAGE_REGISTRY
 
-# When no version is set, use latest as image tags
-DEFAULT_VERSION := 0.0.1
-ifeq ($(origin VERSION), undefined)
-IMAGE_TAG = latest
-else ifeq ($(VERSION), $(DEFAULT_VERSION))
-IMAGE_TAG = latest
-else
+DEFAULT_VERSION := 0.6.3
 IMAGE_TAG = v$(VERSION)
-endif
 export IMAGE_TAG
 
 CHANNELS = stable
@@ -58,7 +51,7 @@ export DEFAULT_CHANNEL
 # - use the VERSION as arg of the bundle target (e.g make bundle VERSION=0.0.2)
 # - use environment variables to overwrite this value (e.g export VERSION=0.0.2)
 VERSION ?= $(DEFAULT_VERSION)
-PREVIOUS_VERSION ?= $(DEFAULT_VERSION)
+PREVIOUS_VERSION ?= 0.6.2
 export VERSION
 
 # CHANNELS define the bundle channels used in the bundle.
@@ -399,6 +392,8 @@ bundle: manifests operator-sdk kustomize ## Generate bundle manifests and metada
 	$(OPERATOR_SDK) generate kustomize manifests -q
 	cd config/manager && $(KUSTOMIZE) edit set image controller=$(IMG)
 	$(KUSTOMIZE) build config/manifests | $(OPERATOR_SDK) generate bundle $(BUNDLE_GEN_FLAGS)
+	sed -i.bak -e "s|containerImage: .*|containerImage: $(IMG)|" -e "s|olm.skipRange: .*|olm.skipRange: '>=0.0.1 <$(VERSION)'|" -e "s|^  replaces: .*|  replaces: $(OPERATOR_NAME).v$(PREVIOUS_VERSION)|" $(CSV)
+	rm $(CSV).bak
 	$(MAKE) bundle-reset-date bundle-validate
 
 .PHONY: bundle-validate
@@ -525,7 +520,7 @@ test-e2e: ginkgo ## Run end to end (E2E) tests
 # Revert all version or build date related changes
 .PHONY: bundle-reset
 bundle-reset:
-	VERSION=0.0.1 $(MAKE) manifests bundle
+	VERSION=$(DEFAULT_VERSION) $(MAKE) manifests bundle
 
 .PHONY: full-gen
 full-gen: go-verify manifests  generate manifests fmt bundle fix-imports bundle-reset ## generates all automatically generated content
